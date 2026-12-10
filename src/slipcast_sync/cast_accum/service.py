@@ -25,13 +25,19 @@ class CastAccumController:
         self._store = store
         self._combiner = combiner or MoldCombineService()
 
-    def open_buffer(self, profile_id: str | None = None) -> CastGradientBuffer:
-        profile = (
-            self._store.fetch_profile(profile_id)
-            if profile_id is not None
-            else self._store.active_profile()
-        )
-        head = self._store.head_snapshot(profile.profile_id)
+    def open_buffer(
+        self,
+        profile_id: str | None = None,
+        rev_seq: int | None = None,
+    ) -> CastGradientBuffer:
+        if profile_id is not None:
+            profile = self._store.fetch_profile(profile_id, rev_seq=rev_seq)
+        elif rev_seq is not None:
+            active = self._store.active_profile()
+            profile = self._store.fetch_profile(active.profile_id, rev_seq=rev_seq)
+        else:
+            profile = self._store.active_profile()
+        head = self._store.head_snapshot(profile.profile_id, rev_seq=profile.rev_seq)
         return CastGradientBuffer(
             profile_id=profile.profile_id,
             rev_seq=profile.rev_seq,

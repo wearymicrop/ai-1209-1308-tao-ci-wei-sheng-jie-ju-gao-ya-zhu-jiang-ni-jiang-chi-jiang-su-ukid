@@ -81,12 +81,14 @@ class CastSnapshot:
     state: str
     prior_snapshot_id: str | None
     recorded_at: int
+    rev_seq: int = 0
 
     def as_payload(self) -> dict[str, Any]:
         return {
             "snapshot_id": self.snapshot_id,
             "ordinal": self.ordinal,
             "profile_id": self.profile_id,
+            "rev_seq": self.rev_seq,
             "submit_id": self.submit_id,
             "batch_lots": list(self.batch_lots),
             "coeffs": list(self.coeffs),
@@ -96,6 +98,103 @@ class CastSnapshot:
             "state": self.state,
             "prior_snapshot_id": self.prior_snapshot_id,
             "recorded_at": self.recorded_at,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class CalibrationRevisionRecord:
+    """One immutable published revision of a (possibly same-named) calibration."""
+
+    profile_id: str
+    rev_seq: int
+    spec: CalibrationProfile
+    range_fingerprint: str
+    status: str
+    published_at: int
+
+    def as_payload(self, include_spec: bool = True) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "profile_id": self.profile_id,
+            "rev_seq": self.rev_seq,
+            "range_fingerprint": self.range_fingerprint,
+            "status": self.status,
+            "published_at": self.published_at,
+        }
+        if include_spec:
+            payload["spec"] = self.spec.serialize()
+        return payload
+
+
+@dataclass(frozen=True, slots=True)
+class RolloutEvidence:
+    """Accumulated shadow-batch evidence for a staged range revision."""
+
+    profile_id: str
+    rev_seq: int
+    samples: int
+    weight_total: float
+    abs_err_sum: float
+    sq_err_sum: float
+    baseline_samples: int
+    baseline_weight_total: float
+    baseline_abs_err_sum: float
+    updated_at: int
+
+    def weighted_mae(self) -> float:
+        return self.abs_err_sum / self.weight_total if self.weight_total > 0.0 else 0.0
+
+    def weighted_mse(self) -> float:
+        return self.sq_err_sum / self.weight_total if self.weight_total > 0.0 else 0.0
+
+    def baseline_weighted_mae(self) -> float | None:
+        if self.baseline_weight_total <= 0.0:
+            return None
+        return self.baseline_abs_err_sum / self.baseline_weight_total
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "profile_id": self.profile_id,
+            "rev_seq": self.rev_seq,
+            "samples": self.samples,
+            "weight_total": round(self.weight_total, 10),
+            "weighted_mae": self.weighted_mae(),
+            "weighted_mse": self.weighted_mse(),
+            "baseline_samples": self.baseline_samples,
+            "baseline_weight_total": round(self.baseline_weight_total, 10),
+            "baseline_weighted_mae": self.baseline_weighted_mae(),
+            "updated_at": self.updated_at,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class SwitchRecord:
+    """Audit row for every calibration switch / promotion / rejected attempt."""
+
+    log_id: int
+    action: str
+    profile_id: str
+    from_rev: int | None
+    to_rev: int
+    ok: bool
+    reason: str
+    basis: dict[str, Any]
+    snapshot_id: str | None
+    decay_step: int | None
+    ts: int
+
+    def as_payload(self) -> dict[str, Any]:
+        return {
+            "log_id": self.log_id,
+            "action": self.action,
+            "profile_id": self.profile_id,
+            "from_rev_seq": self.from_rev,
+            "to_rev_seq": self.to_rev,
+            "ok": self.ok,
+            "reason": self.reason,
+            "basis": self.basis,
+            "restored_snapshot_id": self.snapshot_id,
+            "restored_decay_step": self.decay_step,
+            "ts": self.ts,
         }
 
 

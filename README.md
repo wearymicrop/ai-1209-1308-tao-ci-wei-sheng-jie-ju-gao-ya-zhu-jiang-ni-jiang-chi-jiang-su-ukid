@@ -18,6 +18,21 @@ PYTHONPATH=src pytest -q
 # 运行高压注浆工位演示流程
 PYTHONPATH=src python3 -m slipcast_sync.cli demo
 
+# 回放同名标定改量程：证据灰度 -> 晋升 -> 回切旧版恢复权重/步数 -> 失败保留旧版
+PYTHONPATH=src python3 -m slipcast_sync.cli cal-replay
+
+# 标定修订管理（同名升版保留历代量程规格，原子切换/灰度晋升/审计查询）
+# 多命令串联时用 SLIPCAST_WAL_DB 指向同一个持久库（默认 :memory: 每进程独立）
+export SLIPCAST_WAL_DB=/tmp/slipcast_demo.sqlite3
+rm -f "$SLIPCAST_WAL_DB"*
+PYTHONPATH=src python3 -m slipcast_sync.cli cal-versions
+# data/slurry_policy_range_r2.json 是同名 cal-2026-r1 改量程（压力跨度 4.0 -> 8.0 bar）的 r2
+PYTHONPATH=src python3 -m slipcast_sync.cli cal-publish --file data/slurry_policy_range_r2.json --stage
+PYTHONPATH=src python3 -m slipcast_sync.cli cal-switch --profile-id cal-2026-r1 --rev-seq 1
+PYTHONPATH=src python3 -m slipcast_sync.cli cal-events
+# 不想手工串联时，cal-replay 在单进程内完整回放“升版-取证-晋升-回切-失败保留-分块一致”
+PYTHONPATH=src python3 -m slipcast_sync.cli cal-replay
+
 # 运行五态批不变、大偏移与乐观锁回滚故障回放
 PYTHONPATH=src python3 -m slipcast_sync.cli fault-replay
 
@@ -44,11 +59,19 @@ PYTHONPATH=src python3 -m slipcast_sync.cli serve --host 127.0.0.1 --port 8000
 
 - `GET /healthz`：服务健康检查与最新检查点序号。
 - `GET /routes`：列出当前暴露的全部 HTTP 路由。
-- `GET /api/calibration`：获取当前激活的高压注浆标定版本。
+- `GET /api/calibration`：获取当前激活的高压注浆标定版本（支持 `?profile_id=&rev_seq=` 读取历史修订）。
+- `GET /api/calibration/versions`：列出同名标定的全部修订、量程指纹、各修订检查点队首、灰度证据与切换日志。
+- `POST /api/calibration/publish`：发布标定修订；`stage=true` 进入影子灰度且不改动在线版本，默认按量程仿射迁移前驱权重。
+- `POST /api/calibration/switch`：原子切换到指定修订并恢复该修订链的原权重与衰减步数；失败整体回滚、旧版保留并记录驳回依据。
+- `POST /api/calibration/evaluate` / `POST /api/calibration/promote` / `POST /api/calibration/abort`：证据门限评估、达标晋升（未达标返回 `HELD`）与中止灰度。
+- `GET /api/events`：查询事件流水与切换审计日志（切换依据逐项可查）。
 - `GET /api/molds/isolated`：查询因微裂泄压被隔离的模具工位记录。
-- `POST /api/cast/submit`：接入一批高压注浆采集数据并执行微批梯度累积与检查点提交。
+- `POST /api/cast/submit`：接入一批高压注浆采集数据并执行微批梯度累积与检查点提交；可选 `rev_seq` 提交到指定标定修订，STAGED 修订会回传影子证据与门限报告。
+- `POST /api/cast/predict`：只读预测探针，按指定修订量程输出逐帧预测与误差，不写检查点。
 - `POST /api/cast/audit`：执行五态批不变校验与坯体吃浆残差对账。
 - `POST /api/cast/rollback`：撤回指定异常批次工位并回滚至上一稳定检查点。
+
+标定升版、同名改量程、证据灰度切换与回切续训的完整协议见 `docs/SPEC.md` 第 2、4 节。
 
 接口契约与系统边界详见 `docs/SPEC.md` 与 `docs/DESIGN.md`。
 

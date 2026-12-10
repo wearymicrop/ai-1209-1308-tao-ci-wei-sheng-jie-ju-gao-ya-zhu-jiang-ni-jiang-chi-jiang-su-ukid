@@ -27,13 +27,16 @@ class SlurryIntakeGateway:
         readings: Sequence[StationReading],
         window: CutoffWindow,
         profile_id: str | None = None,
+        rev_seq: int | None = None,
     ) -> IntakeEnvelope:
         window.validate()
-        profile = (
-            self._store.fetch_profile(profile_id)
-            if profile_id is not None
-            else self._store.active_profile()
-        )
+        if profile_id is not None:
+            profile = self._store.fetch_profile(profile_id, rev_seq=rev_seq)
+        elif rev_seq is not None:
+            active = self._store.active_profile()
+            profile = self._store.fetch_profile(active.profile_id, rev_seq=rev_seq)
+        else:
+            profile = self._store.active_profile()
         frames: list[MaskedStationFrame] = []
         live_rows = 0
         empty_rows = 0
@@ -64,7 +67,7 @@ class SlurryIntakeGateway:
 
             live_rows += 1
             lot_set.add(rd.batch_lot)
-            pressure_weight = self._pressure_weight(rd.injection_bar)
+            pressure_weight = self._pressure_weight(rd.injection_bar, profile.pressure_base)
             thick_wall = rd.injection_bar >= profile.thick_wall_bar_min
             frames.append(
                 MaskedStationFrame(
@@ -150,8 +153,12 @@ class SlurryIntakeGateway:
         return "LIVE", "LIVE"
 
     @staticmethod
-    def _pressure_weight(injection_bar: float) -> float:
-        clamped = min(max(injection_bar / 16.0, 0.4), 2.2)
+    def _pressure_weight(injection_bar: float, pressure_base: float = 16.0) -> float:
+        # Reliability weight is normalized against the calibration's pressure
+        # reference center so a changed pressure range does not silently rescale
+        # every row weight. The default keeps the historical 16 bar nominal.
+        nominal = float(pressure_base) if pressure_base and pressure_base > 0.0 else 16.0
+        clamped = min(max(injection_bar / nominal, 0.4), 2.2)
         return round(clamped, 6)
 
     @staticmethod

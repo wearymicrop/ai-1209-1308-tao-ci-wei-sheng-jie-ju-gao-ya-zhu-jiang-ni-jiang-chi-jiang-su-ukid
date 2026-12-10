@@ -32,3 +32,13 @@
 1. **多模具拓扑图特征接入**：`viscosity_norm` 的缩放输出契约可扩展为按模腔型号分组的字典特征，支持座便器、洗面盆等异构器型联合建模。
 2. **动态保压分段衰减调度**：`cast_accum` 已抽象出独立衰减步长调度函数，二期可替换为按脱模周期自适应调节的余弦或分段步长曲线。
 3. **跨车间检查点归档**：`kiln_checkpoint` 的快照记录采用结构化 JSON 字段，二期可在不改动上游聚合链路的前提下增加定期冷备导出通道。
+
+## 5. 同名标定改量程的版本切换与证据灰度
+
+针对“同名标定改了量程后线上切不回旧版续训、新量程预测跑偏、等齐样本与过早启用两难”的问题，系统在不改变 M1→M7 数据流与既有提交入口的前提下增加三层保障：
+
+- **修订级留存与检查点隔离（M6）**：`cast_calibration_revisions` 不可变保存同一 `profile_id` 的每一代规格与量程指纹；`cast_ckpt_snapshots.rev_seq` 把权重链绑定到具体修订。切换是单个 SQLite 事务内的指针翻转（`cast_meta.active_pointer` + 主行规格 + 修订状态 + `cast_switch_log` + journal），前置校验失败或异常时事务回滚，旧版保持激活；回切某修订即恢复其队首 `coeffs/offset/decay_step`，后续提交从原步数继续。
+- **量程坐标对齐（`calibration_switch.align_model_across_ranges`）**：量程/基准变化等价于特征仿射变换，系统据此把前驱权重精确移植到新坐标（`c'_i=c_i·s_new/s_old`，`o'=o+Σc_i·(b_new−b_old)/s_old`），使同一物理读数的预测跨量程连续；接入层压力权重也改为按 `pressure_base` 归一，消除硬编码 16 bar 的量程耦合。
+- **证据驱动的灰度切换**：新修订先以 `STAGED` 影子运行，批次仍走 `POST /api/cast/submit`（带 `rev_seq`）完成训练与证据累积；门限（样本数、有效权重、加权 MAE、对旧版基线 MAE 比）逐项给出 actual/threshold/passed，`PROMOTE` 才执行原子切换，`HOLD` 时旧版继续出数且驳回依据入 `cast_switch_log`/`cast_event_journal`，经 `/api/calibration/versions`、`/api/events` 与 CLI `cal-events`/`cal-replay` 可查。
+
+数值不变性不受影响：证据统计与梯度结算均基于既有 `math.fsum`/指数对齐归约；分块与整批仍在全批合并后一次性结算，每次提交步数恰好 +1，因此不同 `chunk_size`（含 `chunk_size=1` 与整批）提交的权重与步数严格一致。新增逻辑不在 `wall_audit.benchmark` 热路径内，基准耗时与峰值内存不高于既有基线。
